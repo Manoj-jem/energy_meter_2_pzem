@@ -1,5 +1,11 @@
 # Engineer runbook — energy meter 002, from clone to publishing data
 
+This branch (`Firmware-18`) builds **energy-meter-18**, firmware **2.1.4**,
+using the shared OTA/GSM recovery update from `Firmware-27`. Run
+`pio run -e energy-meter-18` from `energy_meter_2_firmware/`. A meter still on
+1.0.0 needs one USB flash before it can accept remote updates.
+See [FLASHING.md](FLASHING.md#8-firmware-2x-remote-update-ota-and-diagnostics).
+
 Start here. Wiring tables and the failure/cause table live in
 [FLASHING.md](FLASHING.md); certificate background is in
 [CERTIFICATES.md](CERTIFICATES.md).
@@ -97,9 +103,9 @@ The build reads these three files and generates
 
 ```bash
 cd energy_meter_2_pzem
-python tools/iot_selftest.py \
-    --subscribe energy-meter-002/cmd \
-    --publish   energy-meter-002/selftest
+python tools/iot_selftest.py --thing energy-meter-18 \
+    --subscribe energy-meter-18/cmd \
+    --publish   energy-meter-18/selftest
 ```
 
 (Use `/selftest`, not `/data`. Anything on `/data` goes into the production
@@ -166,33 +172,25 @@ pio run -t upload       # flash
 
 Or use the VS Code status bar: **✓** to build, **➜** to upload.
 
-**Which meter?** Plain `pio run -t upload` builds **energy-meter-002**. For the
-other meters, pick the environment explicitly:
+**Which meter?** On `Firmware-18`, plain `pio run -t upload` builds
+**energy-meter-18**. The explicit equivalent is:
 
 ```bash
-pio run -e energy-meter-3 -t upload
-pio run -e energy-meter-4 -t upload
-pio run -e energy-meter-5 -t upload
 pio run -e energy-meter-18 -t upload
 ```
 
-(In VS Code, choose the environment in the status bar first.) All meters use
-the same certificate files in `certs/energy-meter-002/`, and differ only in
-thing name, client ID and topic (`energy-meter-3/data`, `energy-meter-4/data`, `energy-meter-5/data`, `energy-meter-18/data`). Double-check the
-environment before flashing: two meters with the same client ID knock each
-other off AWS in an endless reconnect loop. The boot log line
-`[MQTT] Identity: client_id=...` shows which one you flashed.
+Other meters must be built from their own branches. This branch's default,
+`nettest`, and `flashtest` environments all use the same `energy-meter-18`
+identity. The shared certificate remains in `certs/energy-meter-002/`.
+The boot log `[MQTT] Identity: client_id=...` confirms the flashed identity.
 
-To check a meter's credentials first:
-`python tools/iot_selftest.py --thing energy-meter-3 --publish energy-meter-3/selftest`
-`python tools/iot_selftest.py --thing energy-meter-4 --publish energy-meter-4/selftest`
-`python tools/iot_selftest.py --thing energy-meter-5 --publish energy-meter-5/selftest`
+To check this meter's credentials first:
 `python tools/iot_selftest.py --thing energy-meter-18 --publish energy-meter-18/selftest`
 
 The first build downloads the ESP32 toolchain and takes several minutes;
 later builds take about 30 seconds.
 
-Expected sizes: RAM ~7.7%, Flash ~26.5%.
+PlatformIO reports the current RAM and flash usage after the build.
 
 **"Failed to connect to ESP32: Timed out waiting for packet header"** — hold
 **BOOT**, tap **EN/RST**, release **BOOT**, re-run. Some boards need the manual

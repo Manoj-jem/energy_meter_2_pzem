@@ -19,6 +19,9 @@ bool parseIso8601(const char* input, time_t& epoch) {
                &year, &month, &day, &hour, &minute, &second, &sign, &offsetHour, &offsetMinute) != 9) {
         return false;
     }
+    // An unset A7670C clock reads "70/01/01", i.e. 2070 once the century is
+    // added: never take that (or anything before 2020) as real time.
+    if (year < 2020 || year >= 2070) return false;
     tm value{};
     value.tm_year = year - 1900;
     value.tm_mon = month - 1;
@@ -60,6 +63,13 @@ bool time_service_sync_from_modem() {
     now.tv_sec = epoch;
     now.tv_usec = 0;
     if (settimeofday(&now, nullptr) != 0) return false;
+    clockSet = true;
+    lastSyncMs = millis();
+    return true;
+}
+
+bool time_service_sync_from_system() {
+    if (time(nullptr) < 1704067200) return false;
     clockSet = true;
     lastSyncMs = millis();
     return true;

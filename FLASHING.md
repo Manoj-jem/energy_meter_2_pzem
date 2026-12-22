@@ -1,5 +1,7 @@
 # Bring-up: flashing the controller and provisioning the GSM module
 
+**Firmware-16 v2.2.0:** start with [Wi-Fi setup and upgrade instructions](WIFI_SETUP.md). This branch prefers Wi-Fi, falls back to GSM, and requires a full USB upload for the first upgrade to its larger OTA partition layout.
+
 Target: ESP32 (`esp32dev`) + SIMCom A7670C / SIM7670C LTE module + 3× PZEM-004T v3.0.
 
 ## 0. Prerequisites
@@ -205,7 +207,8 @@ they are; the backend accepts both (`schema_version` 2 and 3).
 The mechanism is the gateways' (gateway_firmware/FLASHING.md section 8): the image comes as an
 **AWS IoT file stream** over the meter's existing MQTT session to `iot.energywise.tech`, in
 512-byte blocks, because the A7670C cannot open TLS to S3. It goes into the spare app slot of the
-default partition table (2 x 1.25 MB; the 2.0.0 image is ~390 KB).
+partition table. Firmware-16 v2.2.0 uses `min_spiffs.csv` (two 1.875 MiB slots);
+older GSM-only builds used the default two 1.25 MB slots. See [WIFI_SETUP.md](WIFI_SETUP.md).
 
 **AWS: nothing to set up per meter.** The meters use the same certificate as the gateways, and
 that certificate already carries `gateway-ota-stream-policy`

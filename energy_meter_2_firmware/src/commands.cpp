@@ -77,6 +77,18 @@ void addWifi(JsonObject object) {
     const WifiStatus wifi = network_wifi_status();
     object["configured"] = wifi.configured;
     object["connected"] = wifi.associated;
+    object["ap_connected"] = wifi.apConnected;
+    object["driver_status"] = wifi.driverStatus;
+    object["channel"] = wifi.channel;
+    object["attempts"] = wifi.attempts;
+    object["last_event"] = wifi_event_name(wifi.lastEvent);
+    object["event_age_s"] = wifi.lastEvent == WIFI_DIAG_NONE ? -1 :
+                            (int32_t)((millis() - wifi.lastEventMs) / 1000UL);
+    object["disconnect_reason"] = wifi.disconnectReason;
+    object["disconnect_reason_name"] = wifi_disconnect_reason_name(wifi.disconnectReason);
+    object["disconnect_count"] = wifi.disconnectCount;
+    object["disconnect_age_s"] = wifi.disconnectCount ?
+                                 (int32_t)((millis() - wifi.disconnectAtMs) / 1000UL) : -1;
     object["ssid"] = String(wifi.ssid);
     object["ip"] = String(wifi.ip);
     object["rssi_dbm"] = wifi.associated ? wifi.rssi : 0;

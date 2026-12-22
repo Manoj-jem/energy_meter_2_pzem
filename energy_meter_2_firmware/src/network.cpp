@@ -30,31 +30,115 @@ bool started = false;
 
 void setError(const char* message) {
     portENTER_CRITICAL(&mux);
+    const bool changed = strcmp(status.error, message) != 0;
     snprintf(status.error, sizeof(status.error), "%s", message);
     portEXIT_CRITICAL(&mux);
+    if (changed && message[0]) netlog_add("wifi: %s", message);
+}
+
+void onWifiEvent(arduino_event_id_t event, arduino_event_info_t info) {
+    WifiDiagEvent kind;
+    switch (event) {
+        case ARDUINO_EVENT_WIFI_STA_START: kind = WIFI_DIAG_STARTED; break;
+        case ARDUINO_EVENT_WIFI_STA_CONNECTED: kind = WIFI_DIAG_AP_CONNECTED; break;
+        case ARDUINO_EVENT_WIFI_STA_GOT_IP: kind = WIFI_DIAG_GOT_IP; break;
+        case ARDUINO_EVENT_WIFI_STA_DISCONNECTED: kind = WIFI_DIAG_DISCONNECTED; break;
+        case ARDUINO_EVENT_WIFI_STA_LOST_IP: kind = WIFI_DIAG_LOST_IP; break;
+        case ARDUINO_EVENT_WIFI_STA_STOP: kind = WIFI_DIAG_STOPPED; break;
+        default: return;
+    }
+    const uint32_t now = millis();
+    char ip[16] = "";
+    if (kind == WIFI_DIAG_GOT_IP)
+        snprintf(ip, sizeof(ip), "%s", IPAddress(info.got_ip.ip_info.ip.addr).toString().c_str());
+    // The Arduino event task only records diagnostics. No socket, reconnect,
+    // NVS or credential operations run here. netlog_add is thread-safe.
+    portENTER_CRITICAL(&mux);
+    status.lastEvent = kind;
+    status.lastEventMs = now;
+    if (kind == WIFI_DIAG_AP_CONNECTED) {
+        status.apConnected = true;
+        status.channel = info.wifi_sta_connected.channel;
+        status.associated = false;
+        status.ip[0] = '\0';
+        status.error[0] = '\0';
+    } else if (kind == WIFI_DIAG_GOT_IP) {
+        status.apConnected = true;
+        status.associated = true;
+        snprintf(status.ip, sizeof(status.ip), "%s", ip);
+        status.error[0] = '\0';
+    } else if (kind == WIFI_DIAG_DISCONNECTED) {
+        status.apConnected = false;
+        status.associated = false;
+        status.ip[0] = '\0';
+        status.disconnectReason = info.wifi_sta_disconnected.reason;
+        status.disconnectAtMs = now;
+        ++status.disconnectCount;
+        snprintf(status.error, sizeof(status.error), "Wi-Fi disconnected: %u %s",
+                 (unsigned)status.disconnectReason, wifi_disconnect_reason_name(status.disconnectReason));
+    } else if (kind == WIFI_DIAG_LOST_IP || kind == WIFI_DIAG_STOPPED) {
+        status.associated = false;
+        status.ip[0] = '\0';
+        if (kind == WIFI_DIAG_STOPPED) status.apConnected = false;
+        if (kind == WIFI_DIAG_LOST_IP)
+            snprintf(status.error, sizeof(status.error), "Wi-Fi lost IP address");
+    }
+    const uint32_t count = status.disconnectCount;
+    portEXIT_CRITICAL(&mux);
+
+    if (kind == WIFI_DIAG_DISCONNECTED) {
+        // Preserve counts/latest reason on EVERY event; coalesce repeated
+        // identical failures so the 40-entry RTC log retains useful history.
+        static bool logged = false;
+        static uint16_t previousReason = 0;
+        static uint32_t loggedAt = 0;
+        const uint16_t reason = info.wifi_sta_disconnected.reason;
+        if (!logged || reason != previousReason || now - loggedAt >= 30000UL) {
+            netlog_add("wifi down r=%u %s n=%lu", (unsigned)reason,
+                       wifi_disconnect_reason_name(reason), (unsigned long)count);
+            logged = true;
+            previousReason = reason;
+            loggedAt = now;
+        }
+    } else if (kind == WIFI_DIAG_AP_CONNECTED) {
+        netlog_add("wifi AP connected ch=%u; waiting IP", (unsigned)info.wifi_sta_connected.channel);
+    } else if (kind == WIFI_DIAG_GOT_IP) {
+        netlog_add("wifi got IP %s", ip);
+    } else {
+        netlog_add("wifi %s", wifi_event_name(kind));
+    }
 }
 
 void refreshStatus() {
-    WifiStatus next{};
-    next.configured = config.ssid[0];
-    next.associated = WiFi.status() == WL_CONNECTED;
-    snprintf(next.ssid, sizeof(next.ssid), "%s", config.ssid);
-    if (next.associated) {
-        next.rssi = WiFi.RSSI();
-        snprintf(next.ip, sizeof(next.ip), "%s", WiFi.localIP().toString().c_str());
-    }
+    const int driverStatus = WiFi.status();
+    const bool hasIp = driverStatus == WL_CONNECTED;
+    const int rssi = hasIp ? WiFi.RSSI() : 0;
+    char ip[16] = "";
+    if (hasIp) snprintf(ip, sizeof(ip), "%s", WiFi.localIP().toString().c_str());
     portENTER_CRITICAL(&mux);
-    memcpy(next.error, status.error, sizeof(next.error));
-    status = next;
+    status.configured = config.ssid[0];
+    status.associated = hasIp;
+    status.driverStatus = driverStatus;
+    status.rssi = rssi;
+    snprintf(status.ssid, sizeof(status.ssid), "%s", config.ssid);
+    snprintf(status.ip, sizeof(status.ip), "%s", ip);
+    // Event history is updated by the event task, not overwritten by polling.
     portEXIT_CRITICAL(&mux);
 }
 
 void associate() {
     lastAssociation = millis();
     if (!config.ssid[0]) { WiFi.mode(WIFI_OFF); return; }
+    portENTER_CRITICAL(&mux);
+    const uint32_t attempt = ++status.attempts;
+    status.lastEvent = WIFI_DIAG_CONNECTING;
+    status.lastEventMs = lastAssociation;
+    portEXIT_CRITICAL(&mux);
+    netlog_add("wifi join attempt %lu", (unsigned long)attempt);
     WiFi.mode(WIFI_STA);
     WiFi.setSleep(false);
-    WiFi.begin(config.ssid, config.password);
+    const int result = WiFi.begin(config.ssid, config.password);
+    netlog_add("wifi begin status=%d", result);
 }
 
 bool wifiDue() {
@@ -71,7 +155,17 @@ bool connectWifi() {
         delay(50);
     }
     if (WiFi.status() != WL_CONNECTED) {
-        setError("Wi-Fi association failed; using GSM");
+        const WifiStatus diag = network_wifi_status();
+        if (diag.apConnected) {
+            setError("IP/DHCP timeout after AP connection; using GSM");
+        } else if (!diag.disconnectCount ||
+                   uint32_t(diag.disconnectAtMs - lastAssociation) > uint32_t(millis() - lastAssociation)) {
+            setError("Wi-Fi connection timeout; using GSM");
+        }
+        // Keep a recent driver's reason in `error`, rather than replacing it
+        // with the generic connection timeout.
+        netlog_add("wifi timeout AP=%d status=%d; GSM fallback",
+                   diag.apConnected ? 1 : 0, (int)WiFi.status());
         return false;
     }
     // Full certificate and hostname verification needs a real clock. Never
@@ -127,6 +221,7 @@ void network_init() {
 }
 
 void network_begin() {
+    WiFi.onEvent(onWifiEvent);
     WiFi.persistent(false); // Credentials are stored once in our own NVS blob.
     WiFi.setAutoReconnect(true);
     mqtt.begin(MQTT_BROKER_HOST, MQTT_BROKER_PORT, tls);

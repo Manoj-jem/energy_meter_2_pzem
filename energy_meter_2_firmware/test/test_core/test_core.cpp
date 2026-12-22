@@ -178,6 +178,17 @@ void test_wifi_credentials_boundaries() {
     TEST_ASSERT_FALSE(wifi_credentials_valid("site", std::string(64, 'p').c_str()));
 }
 
+void test_wifi_reason_names_preserve_uncertainty() {
+    TEST_ASSERT_EQUAL_STRING("NO_AP_FOUND", wifi_disconnect_reason_name(201));
+    TEST_ASSERT_EQUAL_STRING("AUTH_FAIL", wifi_disconnect_reason_name(202));
+    TEST_ASSERT_EQUAL_STRING("4WAY_HANDSHAKE_TIMEOUT", wifi_disconnect_reason_name(15));
+    TEST_ASSERT_EQUAL_STRING("HANDSHAKE_TIMEOUT", wifi_disconnect_reason_name(204));
+    TEST_ASSERT_EQUAL_STRING("UNKNOWN", wifi_disconnect_reason_name(254));
+    TEST_ASSERT_EQUAL_STRING("NONE", wifi_disconnect_reason_name(0));
+    TEST_ASSERT_EQUAL_STRING("ap_connected_waiting_ip", wifi_event_name(WIFI_DIAG_AP_CONNECTED));
+    TEST_ASSERT_EQUAL_STRING("got_ip", wifi_event_name(WIFI_DIAG_GOT_IP));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_reset_reason_mapping);
@@ -196,5 +207,6 @@ int main(int, char**) {
     RUN_TEST(test_wifi_preference_and_failed_ap_cooldown);
     RUN_TEST(test_wifi_cooldown_survives_millis_wrap);
     RUN_TEST(test_wifi_credentials_boundaries);
+    RUN_TEST(test_wifi_reason_names_preserve_uncertainty);
     return UNITY_END();
 }

@@ -17,6 +17,9 @@ import sys
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Keep the optional Zig compiler's caches alongside other build artifacts.
+os.environ.setdefault("ZIG_GLOBAL_CACHE_DIR", os.path.join(ROOT, ".pio", "zig-global"))
+os.environ.setdefault("ZIG_LOCAL_CACHE_DIR", os.path.join(ROOT, ".pio", "zig-local"))
 UNITY_VERSION = "v2.6.0"
 UNITY_FILES = ("unity.c", "unity.h", "unity_internals.h")
 SOURCES = ["diag_core", "network_core"]
@@ -70,7 +73,25 @@ def main():
     if run(build).returncode:
         sys.exit("build failed")
 
-    sys.exit(subprocess.run([exe], cwd=ROOT).returncode)
+    if subprocess.run([exe], cwd=ROOT).returncode:
+        sys.exit(1)
+
+    # Compile the actual connection manager with deterministic hardware fakes.
+    # Each scenario starts in a fresh process, like a clean device boot.
+    network_exe = os.path.join(out, "test_network.exe" if os.name == "nt" else "test_network")
+    build_network = cxx + ["-std=gnu++17", "-Wall", "-Wextra",
+                           "-I", "test/test_network/fakes", "-I", "include",
+                           "src/network.cpp", "src/network_core.cpp",
+                           "test/test_network/test_network.cpp", "-o", network_exe]
+    if run(build_network).returncode:
+        sys.exit("network test build failed")
+    scenarios = ("gsm_only", "wifi_preferred", "missing_ap", "mqtt_failure_and_failback",
+                 "wifi_subscription_failure", "gsm_subscription_failure", "wifi_loss",
+                 "clear_and_save_failure", "callback_bounds", "wifi_auth_diagnostics",
+                 "wifi_dhcp_diagnostics", "wifi_diagnostic_rate_limit")
+    for scenario in scenarios:
+        if subprocess.run([network_exe, scenario], cwd=ROOT).returncode:
+            sys.exit(1)
 
 
 if __name__ == "__main__":

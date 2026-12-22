@@ -1,13 +1,13 @@
 #pragma once
 // ================================================================
-// ota.h - remote firmware update over the GSM link
+// ota.h - remote firmware update over GSM or Wi-Fi (AWS IoT streams)
 //
 // Same mechanism as gateway_firmware (in use there since 1.1.2); only the
 // identity marker ("EMPZ-ID:<thing>") and the abort condition differ.
 //
 //   {"cmd":"ota","stream":"energy-meter-16_2_1_0_a4ef05d9","stream_ver":1,"size":401234,
 //    "sha256":"<64 hex>","version":"2.0.1","force":false,"req":"abc"}
-//   ("url":"http://..." instead of "stream" downloads over HTTP; see below)
+//   ("url":"http://..." instead of "stream" is supported on GSM only)
 //
 // The meter task validates the command (ota_request) and the network task,
 // which owns the modem, runs it (ota_run). With "stream" the image comes as an

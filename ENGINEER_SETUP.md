@@ -1,5 +1,7 @@
 # Engineer runbook — energy meter 002, from clone to publishing data
 
+**Firmware-16 v2.2.0:** start with [Wi-Fi setup and upgrade instructions](WIFI_SETUP.md). This branch prefers Wi-Fi, falls back to GSM, and requires a full USB upload for the first upgrade to its larger OTA partition layout.
+
 Start here. Wiring tables and the failure/cause table live in
 [FLASHING.md](FLASHING.md); certificate background is in
 [CERTIFICATES.md](CERTIFICATES.md).

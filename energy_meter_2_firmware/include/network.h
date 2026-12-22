@@ -1,10 +1,20 @@
 #pragma once
 #include "at_mqtt.h"
+#include "network_core.h"
 
 struct WifiStatus {
     bool configured;
-    bool associated;
+    bool associated; // Compatibility: true means an IP address is available.
+    bool apConnected; // Separate L2 association from DHCP/IP readiness.
     int rssi;
+    int driverStatus;
+    uint8_t channel;
+    WifiDiagEvent lastEvent;
+    uint32_t lastEventMs;
+    uint32_t attempts;
+    uint32_t disconnectCount;
+    uint16_t disconnectReason;
+    uint32_t disconnectAtMs;
     char ssid[33];
     char ip[16];
     char error[64];

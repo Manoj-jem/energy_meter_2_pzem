@@ -641,6 +641,38 @@ static bool _bring_up_pdp() {
     return true;
 }
 
+static int _query_int(const char* cmd, const char* prefix, int field);   // defined further down
+
+// fw 2.1.5: a modem that answers AT and has a ready SIM but reports CREG and CEREG = 0
+// ("not registered, NOT searching") is not trying to find a network at all. Restarting
+// it (recovery ladder) does not help when the setting that stops the search is stored in
+// the modem. Switch the radio fully on, return to automatic RAT and operator selection and
+// request an attach, then give it up to 30 s to register. Does nothing in any other state
+// (searching, registered, denied), so a modem that is already working is never disturbed.
+static void _force_registration() {
+    const int creg = _query_int("AT+CREG?", "+CREG:", 1);
+    const int cereg = _query_int("AT+CEREG?", "+CEREG:", 1);
+    if (creg != 0 || cereg != 0) return;
+    const int fun = _query_int("AT+CFUN?", "+CFUN:", 0);
+    const int cops = _query_int("AT+COPS?", "+COPS:", 0);
+    const int nmp = _query_int("AT+CNMP?", "+CNMP:", 0);
+    netlog_add("reg kick: f%d c%d m%d", fun, cops, nmp);
+    DBGF("[GSM] Not searching (CREG 0 / CEREG 0): CFUN=%d COPS=%d CNMP=%d - forcing registration\n", fun, cops, nmp);
+    if (fun != 1) _at_cmd("AT+CFUN=1", 15000);
+    _at_cmd("AT+CNMP=2", 5000);       // automatic network mode (not a stored LTE-only / GSM-only lock)
+    _at_cmd("AT+COPS=0", 30000);      // automatic operator selection
+    _at_cmd("AT+CGATT=1", 15000);     // request a packet-service attach
+    int c = -1, e = -1;
+    for (int i = 0; i < 15; i++) {
+        c = _query_int("AT+CREG?", "+CREG:", 1);
+        e = _query_int("AT+CEREG?", "+CEREG:", 1);
+        if (c == 1 || c == 5 || e == 1 || e == 5) break;
+        esp_task_wdt_reset();
+        delay(2000);
+    }
+    netlog_add("reg kick done: creg%d cereg%d", c, e);
+}
+
 bool gsm_modem_init() {
     // The default 256-byte UART buffer overflows on a ~1 KB /cmd message that arrives
     // while the network task is busy publishing. The size only takes effect before
@@ -675,6 +707,8 @@ bool gsm_modem_init() {
     _at_cmd("AT+CMEE=2", AT_DEFAULT_TIMEOUT_MS);
     _at_cmd("ATI", AT_DEFAULT_TIMEOUT_MS);   // model + firmware revision, for support logs
 
+    _force_registration();   // only acts when the modem reports "not registered, not searching"
+
     _stage = "attach";
     DBGLN("[GSM] Waiting for GPRS...");
     bool attached = false;
@@ -691,7 +725,12 @@ bool gsm_modem_init() {
         }
         if (!attached) delay(1000);
     }
-    if (!attached) { DBGLN("[GSM] GPRS not attached"); return false; }
+    if (!attached) {
+        DBGLN("[GSM] GPRS not attached");
+        // The SIM can be read without a network; show which SIM is in the meter (fw 2.1.5).
+        if (!at_sim_info().iccid[0]) _read_sim_info();
+        return false;
+    }
     DBGLN("[GSM] GPRS attached");
     _read_sim_info();
 
@@ -1983,7 +2022,13 @@ void at_net_probe(char* out, size_t outLen) {
     const int http = _http_check();
     char cell[32];
     _cell_info(cell, sizeof(cell));
-    snprintf(out, outLen, "ip%d dns%d http%d %s", ip ? 1 : 0, dns ? 1 : 0, http, cell);
+    // Modem's own settings first (fw 2.1.5), so a truncated line loses cell text, not these:
+    // f = AT+CFUN radio function, c = AT+COPS operator mode (0 auto, 2 deregistered),
+    // m = AT+CNMP network mode (2 auto, 38 LTE only, 13 GSM only). -1 = no answer.
+    const int fun = _query_int("AT+CFUN?", "+CFUN:", 0);
+    const int cops = _query_int("AT+COPS?", "+COPS:", 0);
+    const int nmp = _query_int("AT+CNMP?", "+CNMP:", 0);
+    snprintf(out, outLen, "f%d c%d m%d ip%d dns%d http%d %s", fun, cops, nmp, ip ? 1 : 0, dns ? 1 : 0, http, cell);
     DBGF("[NET] probe (%lu ms): %s  (broker %s -> %s)\n", (unsigned long)(millis() - t0), out,
          MQTT_BROKER_HOST, dns ? addr : "no answer");
     portENTER_CRITICAL(&_statsMux);
